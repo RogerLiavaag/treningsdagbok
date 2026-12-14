@@ -41,7 +41,7 @@
 @media(max-width:760px){.columns{grid-template-columns:1fr}.controls{align-items:end}}
 </style></head><body>
 <header><h1>🥋 Treningsdagbok</h1><p>Enkel planlegging av Ju Jitsu-treninger</p></header>
-<div id="authPanel" class="auth-panel"><h2>Logg inn i treningsdagboken</h2><p>Treningsøktene lagres privat i Supabase. Siden er offentlig, men innholdet krever egen innlogging.</p><form id="authForm"><label>E-postadresse<input id="authEmail" type="email" required autocomplete="username"></label><label>Passord<input id="authPassword" type="password" required minlength="6" autocomplete="current-password"></label><label>Velg handling<select id="authMode"><option value="login">Logg inn</option><option value="signup">Opprett konto (første gang)</option></select></label><button class="primary" id="authSubmit" type="submit">Logg inn</button></form><p id="authMessage" role="status"></p><small>Første gang: Opprett konto, bekreft e-posten og logg inn. Ikke send passordet ditt i ChatGPT.</small></div>
+<div id="authPanel" class="auth-panel"><h2>Logg inn i treningsdagboken</h2><p>Treningsøktene lagres privat i Supabase. Siden er offentlig, men innholdet krever egen innlogging.</p><form id="authForm"><label>E-postadresse<input id="authEmail" type="email" required autocomplete="username"></label><label>Passord<input id="authPassword" type="password" required minlength="6" autocomplete="current-password"></label><label>Velg handling<select id="authMode"><option value="login">Logg inn</option><option value="signup">Opprett konto (første gang)</option></select></label><label style="display:flex;align-items:center;gap:8px"><input id="authShowPassword" type="checkbox" style="width:auto"> Vis passord</label><button class="primary" id="authSubmit" type="submit">Logg inn</button><button type="button" id="authForgot">Glemt passord?</button></form><form id="authRecoveryForm" hidden style="display:none"><label>Nytt passord<input id="authNewPassword" type="password" required minlength="8" autocomplete="new-password"></label><label>Gjenta nytt passord<input id="authConfirmPassword" type="password" required minlength="8" autocomplete="new-password"></label><label style="display:flex;align-items:center;gap:8px"><input id="authShowNewPassword" type="checkbox" style="width:auto"> Vis passord</label><button class="primary" id="authRecoverySubmit" type="submit">Lagre nytt passord</button><button type="button" id="authRecoveryCancel">Tilbake til innlogging</button></form><p id="authMessage" role="status"></p><small>Første gang: Opprett konto, bekreft e-posten og logg inn. Ikke send passordet ditt i ChatGPT.</small></div>
 <div id="cloudStatus" class="cloud-status" hidden><strong>☁️ Tilkoblet Supabase</strong><span id="cloudAccount"></span><button type="button" id="importLocal" hidden>Importer tidligere lokale økter</button><button type="button" id="cloudLogout">Logg ut</button></div>
 <main>
 <div class="tool-groups" aria-label="Verktøy for treningsplan">
@@ -407,6 +407,36 @@ async function cloudLogin(email,password,isSignup){
   cloudUser=result.user;await cloudLoad();
  }catch(error){authMessage(error.message,true)}finally{$('authSubmit').disabled=false}
 }
+let recoveryToken=null;
+function showRecovery(active){
+ $('authForm').style.display=active?'none':'grid';
+ $('authRecoveryForm').hidden=!active;
+ $('authRecoveryForm').style.display=active?'grid':'none';
+}
+$('authShowPassword').onchange=()=>{$('authPassword').type=$('authShowPassword').checked?'text':'password'};
+$('authShowNewPassword').onchange=()=>{const type=$('authShowNewPassword').checked?'text':'password';$('authNewPassword').type=type;$('authConfirmPassword').type=type};
+$('authForgot').onclick=async()=>{
+ const email=$('authEmail').value.trim();
+ if(!email||!$('authEmail').checkValidity()){authMessage('Skriv inn e-postadressen din først.',true);$('authEmail').focus();return}
+ $('authForgot').disabled=true;
+ try{
+  await cloudRequest('/auth/v1/recover?redirect_to='+encodeURIComponent(location.origin+location.pathname),{method:'POST',body:{email},token:null});
+  authMessage('Hvis adressen er registrert, får du en e-post med lenke til nytt passord. Sjekk også søppelpost.');
+ }catch(error){authMessage('Kunne ikke sende e-post: '+error.message,true)}finally{$('authForgot').disabled=false}
+};
+$('authRecoveryCancel').onclick=()=>{recoveryToken=null;$('authRecoveryForm').reset();$('authNewPassword').type='password';$('authConfirmPassword').type='password';showRecovery(false);authMessage('Logg inn eller be om en ny lenke.')};
+$('authRecoveryForm').onsubmit=async event=>{
+ event.preventDefault();
+ const password=$('authNewPassword').value;
+ if(!recoveryToken){authMessage('Lenken er utløpt. Be om en ny lenke.',true);return}
+ if(password!==$('authConfirmPassword').value){authMessage('Passordene er ikke like.',true);return}
+ $('authRecoverySubmit').disabled=true;
+ try{
+  await cloudRequest('/auth/v1/user',{method:'PUT',token:recoveryToken,body:{password}});
+  try{await cloudRequest('/auth/v1/logout',{method:'POST',token:recoveryToken})}catch{}
+  recoveryToken=null;$('authRecoveryForm').reset();$('authNewPassword').type='password';$('authConfirmPassword').type='password';$('authPassword').value='';$('authMode').value='login';$('authSubmit').textContent='Logg inn';showRecovery(false);authMessage('Passordet er oppdatert. Logg inn med det nye passordet.');
+ }catch(error){authMessage('Kunne ikke endre passord: '+error.message,true)}finally{$('authRecoverySubmit').disabled=false}
+};
 async function cloudRestore(){
  try{
   const saved=JSON.parse(localStorage.getItem(CLOUD_SESSION_KEY)||'null');
@@ -529,7 +559,15 @@ for(const id of ['sharedLinksModal','sharedSettingsModal'])$(id).addEventListene
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeLinkModals()});
 
 document.body.classList.add('cloud-locked');
-cloudRestore();
+const authHash=new URLSearchParams(location.hash.slice(1));
+const authQuery=new URLSearchParams(location.search);
+if(authHash.get('type')==='recovery'||authHash.has('error')||authQuery.has('error')){
+ history.replaceState(null,'',location.pathname);
+ localStorage.removeItem(CLOUD_SESSION_KEY);
+ recoveryToken=authHash.get('access_token');
+ if(recoveryToken&&!authHash.has('error')){showRecovery(true);authMessage('Velg et nytt passord (minst 8 tegn).');$('authNewPassword').focus()}
+ else{authMessage('Lenken er ugyldig eller utløpt. Be om en ny via Glemt passord.',true)}
+}else{cloudRestore()}
 
 render();
 })();
