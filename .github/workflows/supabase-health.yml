@@ -1,0 +1,20 @@
+name: Supabase health check
+on:
+  schedule:
+    - cron: '15 2 * * 1,4'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check database availability
+        env:
+          SUPABASE_URL: https://fwjckmgewspevokemchn.supabase.co
+          SUPABASE_PUBLISHABLE_KEY: sb_publishable_yqbi_IGTz0UG-pLv8nd2Cw_0VQUgsPj
+        run: |
+          result=$(curl --fail-with-body --silent --show-error --max-time 30 --retry 2 -X POST "$SUPABASE_URL/rest/v1/rpc/training_diary_health_ping" -H "apikey: $SUPABASE_PUBLISHABLE_KEY" -H "Content-Type: application/json" -d '{}')
+          test "$result" = '"ok"'
+          echo "Database health check passed."
